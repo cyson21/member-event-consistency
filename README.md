@@ -2,19 +2,21 @@
 
 [![CI](https://github.com/cyson21/member-event-consistency/actions/workflows/review-remediation.yml/badge.svg)](https://github.com/cyson21/member-event-consistency/actions/workflows/review-remediation.yml)
 
-첫 로그인 보상, 포인트 차감, 한정 수량 쿠폰에 동시 요청을 보내 데이터가 어떻게 남는지 확인하는 Java/Spring 프로젝트입니다. 첫 로그인 보상의 중복 지급은 PostgreSQL 유니크 제약으로 막고, 포인트 차감에는 행 잠금과 잔액 `CHECK` 제약을 적용했습니다.
+첫 로그인 보상과 포인트 차감, 한정 수량 쿠폰 발급을 구현한 Java/Spring 프로젝트입니다. 여러 요청이 동시에 들어와도 보상을 두 번 지급하거나 포인트 잔액이 0 미만이 되는 일이 없도록 만들었습니다. 보상 중복은 PostgreSQL의 유니크 제약으로 막고, 포인트 차감에는 행 잠금과 잔액 `CHECK` 제약을 적용했습니다.
 
-- **PostgreSQL** — 같은 회원에게 보상 요청이 동시에 들어와도 지급 기록은 한 건만 남습니다. 한 건만 감당할 수 있는 잔액에 차감 요청 두 건을 보내 한 건만 처리되는지도 확인합니다. [보상 구현](backend/src/main/java/com/example/consistency/reward/SqlRewardIssueRepository.java) · [보상 테스트](backend/src/test/java/com/example/consistency/integration/FirstLoginRewardDbConcurrencyIT.java) · [포인트 테스트](backend/src/test/java/com/example/consistency/integration/PointSpendDbConcurrencyIT.java)
-- **Redis** — 실제 Redis 컨테이너와 별도 Redisson 클라이언트를 사용해, 작업이 watchdog 만료 시간을 넘겨도 같은 키를 다른 클라이언트가 가져갈 수 없는지 확인합니다. [보상 잠금 테스트](backend/src/test/java/com/example/consistency/integration/RedisRewardLockIntegrationIT.java) · [캠페인 잠금 테스트](backend/src/test/java/com/example/consistency/integration/RedisCouponCampaignLockIntegrationIT.java)
-- **RabbitMQ** — 단일 워커를 띄운 테스트에서 수량 3장에 요청 8건을 보내 3건 발급, 5건 거절, 초과 발급 0건을 확인합니다. [캠페인 통합 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java)
+- **PostgreSQL** — 같은 회원에게 보상 요청이 동시에 들어와도 지급 기록은 한 건만 남습니다. 한 번만 차감할 수 있는 잔액에서 차감 요청을 두 건 동시에 보내, 한 건만 성공하는지 확인합니다. [보상 중복 지급 방지 코드](backend/src/main/java/com/example/consistency/reward/SqlRewardIssueRepository.java) · [보상 중복 지급 방지 테스트](backend/src/test/java/com/example/consistency/integration/FirstLoginRewardDbConcurrencyIT.java) · [동시 포인트 차감 테스트](backend/src/test/java/com/example/consistency/integration/PointSpendDbConcurrencyIT.java)
+- **Redis** — Redis 컨테이너 하나에 별도의 Redisson 클라이언트 두 개를 연결합니다. 잠금을 자동으로 갱신하는 watchdog의 설정 시간을 넘겨 작업을 계속해도 다른 클라이언트가 같은 잠금을 얻지 못하고, 작업이 끝나 잠금을 풀면 다시 얻을 수 있는지 테스트합니다. [보상 잠금 테스트](backend/src/test/java/com/example/consistency/integration/RedisRewardLockIntegrationIT.java) · [캠페인 잠금 테스트](backend/src/test/java/com/example/consistency/integration/RedisCouponCampaignLockIntegrationIT.java)
+- **RabbitMQ** — 메시지 처리자 한 개를 띄우고 쿠폰 3장에 발급 요청 8건을 보냅니다. 3건만 발급되고 5건은 거절되며, 초과 발급이 없는지 확인합니다. [쿠폰 발급 수량 통합 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java)
 
-RabbitMQ 결과는 단일 워커의 발급 시나리오에 해당합니다.
+RabbitMQ 테스트는 로컬 메시지 처리자 한 개로 쿠폰을 발급하는 경우에 한정됩니다.
 
 ## 풀려던 문제
 
-락 하나로 전부 줄 세우면, 서로 상관없는 회원이나 캠페인 작업까지 같이 기다리게 됩니다. 반대로 애플리케이션 코드에서 `if`로 확인만 하면 동시에 들어온 저장이나 재시도를 막지 못합니다. 그래서 잠금은 회원, 캠페인 단위로 좁히고, 최종 확인은 PostgreSQL 제약과 행 잠금에 맡겼습니다.
+잠금 하나로 모든 요청을 처리하면 서로 상관없는 회원이나 캠페인도 기다려야 합니다. 반대로 애플리케이션 코드에서 `if`로 기존 지급 여부만 확인하면 동시에 들어온 요청이 모두 그 조건을 통과할 수 있습니다. 그래서 회원이나 캠페인별로 잠금을 나누고, 최종 데이터는 PostgreSQL의 제약과 행 잠금으로 보호했습니다.
 
 ## 구조
+
+동시 요청은 시나리오별 서비스에서 처리합니다. PostgreSQL이 중복 지급과 잔액을 검사하며, 필요한 경우 Redisson 잠금을 추가로 사용합니다. 쿠폰 발급 요청은 RabbitMQ로 전달할 수도 있고, 보상 저장이 커밋된 뒤에는 리스너나 Outbox에 기록한 이벤트로 후속 작업을 처리합니다.
 
 ```text
 Concurrent requests -> Scenario service
@@ -24,57 +26,57 @@ Campaign command   -> RabbitMQ -> 단일 로컬 처리자 -> PostgreSQL
 Reward commit      -> after-commit listener or Outbox follow-up
 ```
 
-- 보상은 `memberId`, 쿠폰은 `campaignId` 단위로 잠급니다.
-- 첫 로그인 보상은 유니크 제약, 포인트는 행 잠금과 CHECK 제약, 재전송은 멱등 키 기록으로 막습니다.
-- Redis와 RabbitMQ는 DB 부담을 덜어 주는 선택 사항입니다. 데이터가 맞는지는 결국 PostgreSQL이 판단합니다.
-- RabbitMQ 경로는 Spring 인스턴스 하나에서 listener concurrency=1로만 확인했습니다. 여러 인스턴스에 걸친 순서 보장은 아닙니다.
+- 보상은 회원 ID(`memberId`), 쿠폰은 캠페인 ID(`campaignId`)를 기준으로 잠급니다.
+- 첫 로그인 보상은 유니크 제약으로 중복 지급을 막습니다. 포인트는 행 잠금과 CHECK 제약으로 잔액을 보호하고, 같은 요청이 다시 오면 멱등 키 기록으로 중복 처리를 막습니다.
+- Redis 잠금과 RabbitMQ는 요청을 처리하는 방식의 선택지입니다. 최종 데이터 정합성은 PostgreSQL이 보장하도록 했습니다.
+- RabbitMQ는 Spring 애플리케이션 한 개에서 메시지 리스너의 동시 실행 수를 1(listener concurrency=1)로 설정한 경우만 확인했습니다. 여러 인스턴스에 걸친 순서 보장은 아닙니다.
 
 ## 실패 상황별 결과
 
 | 상황 | 결과 |
 |---|---|
 | 첫 로그인 요청이 동시에 도착 | 보상과 후속 처리가 회원당 한 번만 기록됩니다 |
-| 인기 캠페인에 동시 발급 요청 | 회원당 1장, 캠페인 전체 수량 이하로만 나갑니다 |
-| 포인트 사용이 겹치거나 재전송됨 | 잔액이 마이너스가 되지 않고, 같은 멱등 키로 두 번 빠지지 않습니다 |
+| 한정 수량 쿠폰에 발급 요청이 몰림 | 회원당 한 장씩, 정해진 전체 수량까지만 발급합니다 |
+| 포인트 차감 요청이 겹치거나 다시 들어옴 | 잔액이 0 미만이 되지 않고, 같은 멱등 키로 두 번 차감되지 않습니다 |
 | 쿠폰 사용과 만료 배치가 겹침 | 둘 중 하나만 성공합니다 |
-| 잠금 안에서 오류가 나 트랜잭션이 취소됨 | 잠금이 풀리고, 커밋 뒤 후속 처리는 실행되지 않습니다 |
+| 잠금을 잡고 작업하던 중 오류가 나 트랜잭션이 롤백됨 | 잠금이 풀리고, 커밋 후 실행될 작업은 실행되지 않습니다 |
 
 ## 확인한 방법
 
 | 검증 | 확인한 내용 |
 |---|---|
-| PostgreSQL 통합 테스트 | 첫 로그인 보상의 유니크 제약, 포인트 행 잠금과 마이너스 방지를 실제 DB에서 확인 |
-| RabbitMQ 통합 경로 | PostgreSQL, Redis, RabbitMQ를 띄우고 캠페인 발급 수량과 성공, 실패 합계를 확인 |
-| 규칙 위반 검사 | `InvariantCheckerTest` 7건으로 보상, 쿠폰, 포인트 규칙 위반을 잡는지 확인 |
+| PostgreSQL 통합 테스트 | 첫 로그인 보상의 유니크 제약, 포인트 차감 시 행 잠금과 음수 잔액 방지 제약을 실제 DB에서 확인 |
+| RabbitMQ 통합 테스트 | PostgreSQL, Redis, RabbitMQ를 띄우고 쿠폰 발급 수량과 성공·거절 건수를 확인 |
+| 규칙 위반 검사 | 보상, 쿠폰, 포인트 규칙 위반을 찾아내는지 검사하는 `InvariantCheckerTest` 7건 |
 
 ## 실행
 
-CI와 같은 결과를 보려면 Java 17과 Maven이 필요합니다. 최신 JDK에서는 Mockito, Byte Buddy 호환성이 달라질 수 있어서 로컬에서도 `JAVA_HOME`을 17로 맞춥니다.
+CI와 같은 Java 버전으로 테스트하려면 Java 17과 Maven이 필요합니다. 최신 JDK에서는 Mockito, Byte Buddy 호환성이 달라질 수 있어서 로컬에서도 `JAVA_HOME`을 17로 맞춥니다.
 
 ```bash
 mvn -f backend/pom.xml test
 ```
 
-실제 의존성을 띄우는 테스트는 따로 돌립니다.
+PostgreSQL, Redis, RabbitMQ 등 외부 서비스를 실제로 띄우는 통합 테스트는 따로 실행합니다.
 
 ```bash
 mvn -f backend/pom.xml -Dtest='*IT' test
 ```
 
-`*IT`는 Docker가 없으면 건너뛰기 때문에, Maven 요약에서 테스트가 실행됐고 `Skipped: 0`인지 확인합니다. 외부 의존성 없이 시나리오를 비교하려면 다음을 실행합니다.
+`*IT`는 Docker가 없으면 건너뛰기 때문에, Maven 요약에서 테스트가 실행됐고 `Skipped: 0`인지 확인합니다. 외부 서비스를 띄우지 않고 시나리오를 비교하려면 다음을 실행합니다.
 
 ```bash
 node tools/runner/check-dependency-free-regression.mjs
 ```
 
-Compose 구성과 이미지 준비는 [Local Infrastructure](infra/local/README.md)에 있습니다.
+Compose 구성과 이미지 준비는 [로컬 환경 구성 방법](infra/local/README.md)에 있습니다.
 
 ## 해 보지 않은 것
 
-- Redis 잠금 통합 테스트는 한 JVM 안의 별도 클라이언트로 실행합니다. 여러 애플리케이션 프로세스의 경쟁이나 Redis 장애 전환은 검증 범위 밖입니다.
-- RabbitMQ 처리자를 1개로 둔 건 로컬 캠페인 경로에서의 선택입니다. 키별 순서 보장이나 자동 분할 처리는 아닙니다.
-- Testcontainers 테스트는 결과가 맞는지 보는 용도입니다. 처리량, 지연 시간, 고가용성은 재지 않았습니다.
-- 쿠폰 사용과 만료가 겹치는 경우는 서비스, SQL 테스트로만 확인했고, 모든 경로를 실제 의존성으로 돌려 보지는 않았습니다.
+- Redis 잠금 통합 테스트는 한 JVM 안에서 서로 다른 클라이언트를 사용합니다. 여러 애플리케이션 프로세스의 경쟁이나 Redis 장애 전환은 검증 범위 밖입니다.
+- RabbitMQ 메시지 처리자를 한 개로 둔 것은 로컬 쿠폰 발급 테스트의 설정입니다. 키별 순서 보장이나 자동 분할 처리는 아닙니다.
+- Testcontainers 테스트는 데이터 처리 결과를 확인하기 위한 것입니다. 처리량, 지연 시간, 고가용성은 검증하지 않았습니다.
+- 쿠폰 사용과 만료가 겹치는 경우는 서비스, SQL 테스트로만 확인했고, 모든 처리 경로를 실제 외부 서비스와 연결해 테스트하지는 않았습니다.
 - 외부 보상 시스템 연동과 분산 트랜잭션은 구현하지 않았습니다.
 
 [웹 포트폴리오에서 프로젝트 상세 보기](https://cyson21.github.io/projects/member-event-consistency/)
