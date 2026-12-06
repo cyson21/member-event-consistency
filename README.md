@@ -58,9 +58,9 @@ Reward commit      -> after-commit listener or Outbox follow-up
 | 검증 | 로컬에서 확인한 결과 | 근거 |
 |---|---|---|
 | PostgreSQL | 첫 로그인 보상은 한 번만 지급. 동시 차감 두 건 중 한 건만 성공. | [보상 코드](backend/src/main/java/com/example/consistency/reward/SqlRewardIssueRepository.java) · [테스트](backend/src/test/java/com/example/consistency/integration/FirstLoginRewardDbConcurrencyIT.java) / [차감 코드](backend/src/main/java/com/example/consistency/point/SqlPointSpendRepository.java) · [테스트](backend/src/test/java/com/example/consistency/integration/PointSpendDbConcurrencyIT.java) |
-| Redis | 잠금이 자동 연장되고, 해제한 뒤 다른 클라이언트가 획득. | [잠금 코드](backend/src/main/java/com/example/consistency/web/RedissonWatchdogLockExecutor.java) · [회원 테스트](backend/src/test/java/com/example/consistency/integration/RedisRewardLockIntegrationIT.java) · [캠페인 테스트](backend/src/test/java/com/example/consistency/integration/RedisCouponCampaignLockIntegrationIT.java) |
+| Redis | 같은 JVM의 두 클라이언트로 잠금 연장과 해제 후 재획득을 확인. | [잠금 코드](backend/src/main/java/com/example/consistency/web/RedissonWatchdogLockExecutor.java) · [회원 테스트](backend/src/test/java/com/example/consistency/integration/RedisRewardLockIntegrationIT.java) · [캠페인 테스트](backend/src/test/java/com/example/consistency/integration/RedisCouponCampaignLockIntegrationIT.java) |
 | RabbitMQ | 쿠폰 3장에 요청 8건: 3건 발급, 5건 거절. 인스턴스별로 각자 큐에서 처리. | [발행 코드](backend/src/main/java/com/example/consistency/web/CouponCampaignRabbitMqPublisher.java) · [발급 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java) · [큐 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java#L96) |
-| 규칙 검사 | 보상·쿠폰·포인트 규칙 위반을 잡는 테스트 7건. | `InvariantCheckerTest` |
+| 규칙 검사 | 보상·쿠폰·포인트 규칙 위반을 잡는 테스트 7건. | [규칙 검사 테스트](backend/src/test/java/com/example/consistency/scenario/InvariantCheckerTest.java) |
 
 [포트폴리오에서 프로젝트 상세 보기](https://cyson21.github.io/projects/member-event-consistency/)
 
