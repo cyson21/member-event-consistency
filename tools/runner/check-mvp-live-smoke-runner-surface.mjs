@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 const runner = readFileSync(new URL('./run-mvp-live-smoke.mjs', import.meta.url), 'utf8');
 
 for (const fragment of [
-  'docs/internal/live-smoke/mvp-route-requests.http',
+  'tools/runner/fixtures/mvp-route-requests.http',
   '--dry-run',
   '--base-url',
   'fetch(',

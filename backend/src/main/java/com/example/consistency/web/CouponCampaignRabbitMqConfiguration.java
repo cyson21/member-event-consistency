@@ -1,5 +1,7 @@
 package com.example.consistency.web;
 
+import org.springframework.amqp.core.AnonymousQueue;
+import org.springframework.amqp.core.Base64UrlNamingStrategy;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -17,7 +19,8 @@ public class CouponCampaignRabbitMqConfiguration {
 
     @Bean
     public Queue couponCampaignIssueCommandQueue() {
-        return QueueBuilder.durable(COMMAND_QUEUE).build();
+        // A run can only be tracked by the application instance that started it.
+        return new AnonymousQueue(new Base64UrlNamingStrategy(COMMAND_QUEUE + "."));
     }
 
     @Bean

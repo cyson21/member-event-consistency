@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '../..');
-const catalogPath = join(repoRoot, 'docs/internal/live-smoke/mvp-route-requests.http');
+const catalogPath = join(repoRoot, 'tools/runner/fixtures/mvp-route-requests.http');
 const args = new Set(process.argv.slice(2));
 const dryRun = args.has('--dry-run');
 const baseUrl = optionValue('--base-url') || 'http://localhost:8080';

@@ -344,7 +344,7 @@ for (const fragment of [
   '@Configuration',
   'public static final String COMMAND_QUEUE = "coupon-campaign-issue.commands";',
   'public static final String DLQ_QUEUE = "coupon-campaign-issue.dlq";',
-  'QueueBuilder.durable(COMMAND_QUEUE)',
+  'new AnonymousQueue(new Base64UrlNamingStrategy(COMMAND_QUEUE + "."))',
   'QueueBuilder.durable(DLQ_QUEUE)',
   'public Queue couponCampaignIssueCommandQueue()',
   'public Queue couponCampaignIssueDlqQueue()',
@@ -376,7 +376,8 @@ for (const fragment of [
 for (const fragment of [
   'RabbitTemplate',
   'convertAndSend(',
-  'CouponCampaignRabbitMqConfiguration.COMMAND_QUEUE',
+  '@Qualifier("couponCampaignIssueCommandQueue") Queue commandQueue',
+  'convertAndSend(commandQueue.getName(), command)',
   'CouponCampaignRabbitMqConfiguration.DLQ_QUEUE',
   'void publishDlq(CouponCampaignRabbitMqCommand command)',
 ]) {
@@ -398,7 +399,7 @@ for (const fragment of [
 }
 
 for (const fragment of [
-  '@RabbitListener(queues = CouponCampaignRabbitMqConfiguration.COMMAND_QUEUE, concurrency = "1")',
+  '@RabbitListener(queues = "#{@couponCampaignIssueCommandQueue.name}", concurrency = "1")',
   'CouponCampaignService couponCampaignService',
   'StrategyType.RABBITMQ_DB_GUARD',
   'command.transientFailureBudget() > 0',

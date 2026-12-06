@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 const verifier = readFileSync(new URL('./check-mvp-live-smoke-request-catalog.mjs', import.meta.url), 'utf8');
 
 for (const fragment of [
-  'docs/internal/live-smoke/mvp-route-requests.http',
+  'tools/runner/fixtures/mvp-route-requests.http',
   'ScenarioRunController.java',
   'V2__local_mvp_seed_data.sql',
   'first-login-reward/runs',
