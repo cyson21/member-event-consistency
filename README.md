@@ -55,21 +55,14 @@ Reward commit      -> after-commit listener or Outbox follow-up
 
 ## 검증과 한계
 
-- **PostgreSQL** — 유니크 제약으로 같은 회원의 보상 기록을 한 건만 남깁니다. 포인트 차감에는 행 잠금과 잔액 `CHECK` 제약을 씁니다. 잔액이 요청 한 건을 처리할 만큼만 남았을 때 두 건을 동시에 보내 한 건만 성공하는지 확인합니다. [보상 중복 지급 방지 코드](backend/src/main/java/com/example/consistency/reward/SqlRewardIssueRepository.java) · [보상 중복 지급 방지 테스트](backend/src/test/java/com/example/consistency/integration/FirstLoginRewardDbConcurrencyIT.java) · [포인트 차감 코드](backend/src/main/java/com/example/consistency/point/SqlPointSpendRepository.java) · [동시 포인트 차감 테스트](backend/src/test/java/com/example/consistency/integration/PointSpendDbConcurrencyIT.java)
-- **Redis** — 작업이 길어지면 Redisson이 잠금 만료 시간을 자동으로 연장합니다. 같은 Redis에 연결한 두 클라이언트로, 처음 설정한 만료 시간이 지나도 다른 클라이언트가 잠금을 얻지 못하고 해제 후에는 얻을 수 있는지 확인했습니다. [잠금 획득과 해제 코드](backend/src/main/java/com/example/consistency/web/RedissonWatchdogLockExecutor.java) · [보상 잠금 테스트](backend/src/test/java/com/example/consistency/integration/RedisRewardLockIntegrationIT.java) · [캠페인 잠금 테스트](backend/src/test/java/com/example/consistency/integration/RedisCouponCampaignLockIntegrationIT.java)
-- **RabbitMQ** — 쿠폰 3장에 발급 요청 8건을 보내면 3건만 발급되고 5건은 거절되는지 확인합니다. 같은 RabbitMQ에 연결된 애플리케이션 두 개가 서로 다른 큐에서 각자 받은 쿠폰 요청을 처리하는지 테스트합니다. 이때 재시도 횟수와 발급 결과도 확인합니다. [쿠폰 발급 요청을 큐에 보내는 코드](backend/src/main/java/com/example/consistency/web/CouponCampaignRabbitMqPublisher.java) · [쿠폰 발급 수량 통합 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java) · [다중 인스턴스 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java#L96)
+| 검증 | 로컬에서 확인한 결과 | 근거 |
+|---|---|---|
+| PostgreSQL | 첫 로그인 보상은 한 번만 지급. 동시 차감 두 건 중 한 건만 성공. | [보상 코드](backend/src/main/java/com/example/consistency/reward/SqlRewardIssueRepository.java) · [테스트](backend/src/test/java/com/example/consistency/integration/FirstLoginRewardDbConcurrencyIT.java) / [차감 코드](backend/src/main/java/com/example/consistency/point/SqlPointSpendRepository.java) · [테스트](backend/src/test/java/com/example/consistency/integration/PointSpendDbConcurrencyIT.java) |
+| Redis | 잠금이 자동 연장되고, 해제한 뒤 다른 클라이언트가 획득. | [잠금 코드](backend/src/main/java/com/example/consistency/web/RedissonWatchdogLockExecutor.java) · [회원 테스트](backend/src/test/java/com/example/consistency/integration/RedisRewardLockIntegrationIT.java) · [캠페인 테스트](backend/src/test/java/com/example/consistency/integration/RedisCouponCampaignLockIntegrationIT.java) |
+| RabbitMQ | 쿠폰 3장에 요청 8건: 3건 발급, 5건 거절. 인스턴스별로 각자 큐에서 처리. | [발행 코드](backend/src/main/java/com/example/consistency/web/CouponCampaignRabbitMqPublisher.java) · [발급 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java) · [큐 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java#L96) |
+| 규칙 검사 | 보상·쿠폰·포인트 규칙 위반을 잡는 테스트 7건. | `InvariantCheckerTest` |
 
-### 확인한 방법
-
-| 검증 | 확인한 내용 |
-|---|---|
-| PostgreSQL 통합 테스트 | 첫 로그인 보상의 유니크 제약, 포인트 차감 시 행 잠금과 음수 잔액 방지 제약을 실제 DB에서 확인 |
-| RabbitMQ 통합 테스트 | PostgreSQL, Redis, RabbitMQ를 띄우고 쿠폰 발급 수량과 성공·거절 건수를 확인 |
-| 규칙 위반 검사 | 보상, 쿠폰, 포인트 규칙 위반을 찾아내는지 검사하는 `InvariantCheckerTest` 7건 |
-
-통합 테스트는 로컬 컨테이너에서 데이터 처리 결과를 확인했습니다. Redis 잠금은 한 JVM의 여러 클라이언트로, 쿠폰 사용과 만료가 겹치는 경우는 서비스·SQL 테스트로 확인했습니다.
-
-[웹 포트폴리오에서 프로젝트 상세 보기](https://cyson21.github.io/projects/member-event-consistency/)
+[포트폴리오에서 프로젝트 상세 보기](https://cyson21.github.io/projects/member-event-consistency/)
 
 ## 로컬에서 실행하기
 
