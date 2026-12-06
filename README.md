@@ -15,13 +15,13 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-architecture-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-architecture-light.svg">
-  <img alt="회원 보상·쿠폰·포인트 처리: Redis 잠금과 쿠폰 발급 큐는 선택 사항입니다. PostgreSQL에서 중복 지급과 수량, 잔액을 확인하고, 보상 저장이 끝난 뒤에만 후속 작업을 실행합니다." src="docs/assets/readme-architecture-dark.svg">
+  <img alt="요청이 동시에 와도 첫 로그인 보상은 회원당 한 번만 지급하고, 쿠폰은 정해 둔 수량만 발급하며, 포인트는 잔액 안에서만 차감합니다." src="docs/assets/readme-architecture-dark.svg">
 </picture>
 
-동시 요청은 시나리오별 서비스에서 처리합니다. PostgreSQL이 중복 지급과 잔액을 검사하며, 필요한 경우 Redisson 잠금을 추가로 사용합니다. 쿠폰 발급 요청은 RabbitMQ로 전달할 수도 있고, 보상 저장이 커밋된 뒤에는 리스너나 Outbox에 기록한 이벤트로 후속 작업을 처리합니다.
+요청이 겹칠 때 지켜야 할 규칙은 세 가지입니다. 실제로 지급하거나 차감할 수 있는지는 PostgreSQL에서 확인합니다. Redis 잠금과 RabbitMQ는 필요한 경로에만 쓰며, 보상에 따른 후속 작업은 보상 저장이 끝난 뒤 시작합니다. 기술별 처리 흐름은 아래에서 펼쳐 볼 수 있습니다.
 
 <details>
-<summary>텍스트로 흐름 보기</summary>
+<summary>기술별 처리 흐름</summary>
 
 ```text
 Concurrent requests -> Scenario service
@@ -36,7 +36,7 @@ Reward commit      -> after-commit listener or Outbox follow-up
 - 보상은 회원 ID(`memberId`), 쿠폰은 캠페인 ID(`campaignId`)를 기준으로 잠급니다.
 - 첫 로그인 보상은 유니크 제약으로 중복 지급을 막습니다. 포인트는 행 잠금과 CHECK 제약으로 잔액을 보호하고, 같은 요청이 다시 오면 멱등 키 기록으로 중복 처리를 막습니다.
 - Redis 잠금과 RabbitMQ는 요청을 처리하는 방식의 선택지입니다. 최종 데이터 정합성은 PostgreSQL이 보장하도록 했습니다.
-- RabbitMQ 명령 큐에는 인스턴스마다 메시지 처리자 한 개를 둡니다. 같은 캠페인 요청이 여러 인스턴스로 들어와도 최종 발급 수량과 중복 여부는 PostgreSQL에서 검사합니다.
+- RabbitMQ 명령 큐에는 인스턴스마다 메시지 처리자 한 개를 둡니다. 같은 캠페인 요청이 여러 인스턴스로 들어와도 최종 발급 수량과 중복 여부는 PostgreSQL에서 검사합니다. 큐와 요청 추적 상태는 인스턴스별로 관리하며, 재시작 후 대기 요청을 복구하지 않습니다.
 
 ## 설계 선택과 이유
 
@@ -67,13 +67,7 @@ Reward commit      -> after-commit listener or Outbox follow-up
 | RabbitMQ 통합 테스트 | PostgreSQL, Redis, RabbitMQ를 띄우고 쿠폰 발급 수량과 성공·거절 건수를 확인 |
 | 규칙 위반 검사 | 보상, 쿠폰, 포인트 규칙 위반을 찾아내는지 검사하는 `InvariantCheckerTest` 7건 |
 
-### 해 보지 않은 것
-
-- Redis 잠금 통합 테스트는 한 JVM 안에서 서로 다른 클라이언트를 사용합니다. 여러 애플리케이션 프로세스의 경쟁이나 Redis 장애 전환은 검증 범위 밖입니다.
-- RabbitMQ 명령 큐와 요청 추적 상태는 실행 중인 인스턴스에 속합니다. 인스턴스 재시작 뒤 대기 중인 요청을 복구하거나 인스턴스 간 처리 순서를 보장하는 기능은 구현 범위 밖입니다.
-- Testcontainers 테스트는 데이터 처리 결과를 확인하기 위한 것입니다. 처리량, 지연 시간, 고가용성은 검증하지 않았습니다.
-- 쿠폰 사용과 만료가 겹치는 경우는 서비스, SQL 테스트로만 확인했고, 모든 처리 경로를 실제 외부 서비스와 연결해 테스트하지는 않았습니다.
-- 외부 보상 시스템 연동과 분산 트랜잭션은 구현하지 않았습니다.
+통합 테스트는 로컬 컨테이너에서 데이터 처리 결과를 확인했습니다. Redis 잠금은 한 JVM의 여러 클라이언트로, 쿠폰 사용과 만료가 겹치는 경우는 서비스·SQL 테스트로 확인했습니다.
 
 [웹 포트폴리오에서 프로젝트 상세 보기](https://cyson21.github.io/projects/member-event-consistency/)
 
