@@ -16,7 +16,16 @@
 
 ## 구조
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-architecture-light.svg">
+  <img alt="회원 보상·쿠폰·포인트 처리: 요청을 받는 경로는 달라도 지급 수량과 잔액은 DB에서 확인합니다. 잠금이나 큐만으로 최종 데이터 정합성을 보장하지 않습니다." src="docs/assets/readme-architecture-dark.svg">
+</picture>
+
 동시 요청은 시나리오별 서비스에서 처리합니다. PostgreSQL이 중복 지급과 잔액을 검사하며, 필요한 경우 Redisson 잠금을 추가로 사용합니다. 쿠폰 발급 요청은 RabbitMQ로 전달할 수도 있고, 보상 저장이 커밋된 뒤에는 리스너나 Outbox에 기록한 이벤트로 후속 작업을 처리합니다.
+
+<details>
+<summary>텍스트로 흐름 보기</summary>
 
 ```text
 Concurrent requests -> Scenario service
@@ -26,10 +35,17 @@ Campaign command   -> RabbitMQ 인스턴스별 큐 -> 요청을 받은 인스턴
 Reward commit      -> after-commit listener or Outbox follow-up
 ```
 
+</details>
+
 - 보상은 회원 ID(`memberId`), 쿠폰은 캠페인 ID(`campaignId`)를 기준으로 잠급니다.
 - 첫 로그인 보상은 유니크 제약으로 중복 지급을 막습니다. 포인트는 행 잠금과 CHECK 제약으로 잔액을 보호하고, 같은 요청이 다시 오면 멱등 키 기록으로 중복 처리를 막습니다.
 - Redis 잠금과 RabbitMQ는 요청을 처리하는 방식의 선택지입니다. 최종 데이터 정합성은 PostgreSQL이 보장하도록 했습니다.
 - RabbitMQ 명령 큐에는 인스턴스마다 메시지 처리자 한 개를 둡니다. 같은 캠페인 요청이 여러 인스턴스로 들어와도 최종 발급 수량과 중복 여부는 PostgreSQL에서 검사합니다.
+
+## 설계 선택과 이유
+
+- **마지막 판단은 PostgreSQL이 합니다.** Redis 잠금이나 RabbitMQ 큐가 요청을 정리해도, 여러 인스턴스에서 들어온 요청까지 같은 순서로 처리한다는 뜻은 아닙니다. 중복 지급·쿠폰 수량과 포인트 잔액은 DB에서 확인합니다.
+- **보상 저장이 끝난 뒤에 후속 작업을 시작합니다.** 저장이 실패하면 후속 작업도 실행하지 않도록, 커밋 뒤에 리스너를 실행하거나 Outbox에 남긴 이벤트를 처리합니다.
 
 ## 실패 상황별 결과
 
@@ -41,13 +57,25 @@ Reward commit      -> after-commit listener or Outbox follow-up
 | 쿠폰 사용과 만료 배치가 겹침 | 둘 중 하나만 성공합니다 |
 | 잠금을 잡고 작업하던 중 오류가 나 트랜잭션이 롤백됨 | 잠금이 풀리고, 커밋 후 실행될 작업은 실행되지 않습니다 |
 
-## 확인한 방법
+## 검증과 한계
+
+### 확인한 방법
 
 | 검증 | 확인한 내용 |
 |---|---|
 | PostgreSQL 통합 테스트 | 첫 로그인 보상의 유니크 제약, 포인트 차감 시 행 잠금과 음수 잔액 방지 제약을 실제 DB에서 확인 |
 | RabbitMQ 통합 테스트 | PostgreSQL, Redis, RabbitMQ를 띄우고 쿠폰 발급 수량과 성공·거절 건수를 확인 |
 | 규칙 위반 검사 | 보상, 쿠폰, 포인트 규칙 위반을 찾아내는지 검사하는 `InvariantCheckerTest` 7건 |
+
+### 해 보지 않은 것
+
+- Redis 잠금 통합 테스트는 한 JVM 안에서 서로 다른 클라이언트를 사용합니다. 여러 애플리케이션 프로세스의 경쟁이나 Redis 장애 전환은 검증 범위 밖입니다.
+- RabbitMQ 명령 큐와 요청 추적 상태는 실행 중인 인스턴스에 속합니다. 인스턴스 재시작 뒤 대기 중인 요청을 복구하거나 인스턴스 간 처리 순서를 보장하는 기능은 구현 범위 밖입니다.
+- Testcontainers 테스트는 데이터 처리 결과를 확인하기 위한 것입니다. 처리량, 지연 시간, 고가용성은 검증하지 않았습니다.
+- 쿠폰 사용과 만료가 겹치는 경우는 서비스, SQL 테스트로만 확인했고, 모든 처리 경로를 실제 외부 서비스와 연결해 테스트하지는 않았습니다.
+- 외부 보상 시스템 연동과 분산 트랜잭션은 구현하지 않았습니다.
+
+[웹 포트폴리오에서 프로젝트 상세 보기](https://cyson21.github.io/projects/member-event-consistency/)
 
 ## 로컬에서 실행하기
 
@@ -102,13 +130,3 @@ docker compose -p mec-repro -f infra/local/docker-compose.yml down
 ```
 
 기본 포트와 서비스 구성은 [로컬 환경 구성 방법](infra/local/README.md)에서 확인할 수 있습니다.
-
-## 해 보지 않은 것
-
-- Redis 잠금 통합 테스트는 한 JVM 안에서 서로 다른 클라이언트를 사용합니다. 여러 애플리케이션 프로세스의 경쟁이나 Redis 장애 전환은 검증 범위 밖입니다.
-- RabbitMQ 명령 큐와 요청 추적 상태는 실행 중인 인스턴스에 속합니다. 인스턴스 재시작 뒤 대기 중인 요청을 복구하거나 인스턴스 간 처리 순서를 보장하는 기능은 구현 범위 밖입니다.
-- Testcontainers 테스트는 데이터 처리 결과를 확인하기 위한 것입니다. 처리량, 지연 시간, 고가용성은 검증하지 않았습니다.
-- 쿠폰 사용과 만료가 겹치는 경우는 서비스, SQL 테스트로만 확인했고, 모든 처리 경로를 실제 외부 서비스와 연결해 테스트하지는 않았습니다.
-- 외부 보상 시스템 연동과 분산 트랜잭션은 구현하지 않았습니다.
-
-[웹 포트폴리오에서 프로젝트 상세 보기](https://cyson21.github.io/projects/member-event-consistency/)
