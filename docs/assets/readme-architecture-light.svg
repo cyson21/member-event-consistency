@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="427" viewBox="0 0 540 427" role="img" aria-labelledby="title desc">
+<title id="title">요청이 동시에 들어오면</title>
+<desc id="desc">첫 로그인 보상은 한 번만 지급하고, 쿠폰은 정해 둔 수량까지만 발급하며, 포인트는 잔액 안에서만 차감합니다.</desc>
+<style>text{font-family:'Pretendard','Noto Sans KR','Malgun Gothic','Apple SD Gothic Neo',system-ui,sans-serif}.title,.result{fill:#0f223b;font-weight:750}.title{font-size:33px}.result{font-size:32px}.request,.note{fill:#485c76;font-size:24px}.arrow{fill:none;stroke:#2559a7;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}</style>
+<rect x="1" y="1" width="538" height="425" rx="22" fill="#f7faff" stroke="#d7e1f0" stroke-width="2"/>
+<text x="24" y="49" class="title">요청이 동시에 들어오면</text>
+<rect x="24" y="72" width="492" height="88" rx="14" fill="#ffffff" stroke="#d7e1f0"/><text x="43" y="105" class="request">첫 로그인 요청이 겹침</text><path class="arrow" d="M44 133 h23 m-7 -7 l7 7 -7 7"/><text x="82" y="145" class="result">보상은 한 번만 지급</text>
+<rect x="24" y="173" width="492" height="88" rx="14" fill="#ffffff" stroke="#d7e1f0"/><text x="43" y="206" class="request">한정 쿠폰에 요청이 몰림</text><path class="arrow" d="M44 234 h23 m-7 -7 l7 7 -7 7"/><text x="82" y="246" class="result">정해 둔 수량까지만 발급</text>
+<rect x="24" y="274" width="492" height="88" rx="14" fill="#ffffff" stroke="#d7e1f0"/><text x="43" y="307" class="request">포인트 차감 요청이 겹침</text><path class="arrow" d="M44 335 h23 m-7 -7 l7 7 -7 7"/><text x="82" y="347" class="result">잔액 안에서만 차감</text>
+<text x="25" y="398" class="note">지급·발급·차감 여부는 DB에서 확인합니다.</text>
+</svg>
