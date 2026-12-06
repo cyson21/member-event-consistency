@@ -51,6 +51,8 @@ docker compose -f infra/local/docker-compose.yml up -d
 docker compose -f infra/local/docker-compose.yml down -v
 ```
 
+The `-v` flag removes this Compose project's data volumes. To keep the data, run the same command without `-v`.
+
 ## Static checks
 
 Before starting local services, verify the Compose design surface and syntax:
