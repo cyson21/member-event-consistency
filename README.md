@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/cyson21/member-event-consistency/actions/workflows/review-remediation.yml/badge.svg)](https://github.com/cyson21/member-event-consistency/actions/workflows/review-remediation.yml)
 
-첫 로그인 보상과 포인트 차감, 한정 수량 쿠폰 발급을 구현한 Java/Spring 프로젝트입니다. 여러 요청이 동시에 들어와도 보상을 두 번 지급하거나 포인트 잔액이 0 미만이 되는 일이 없도록 만들었습니다. 보상 중복은 PostgreSQL의 유니크 제약으로 막고, 포인트 차감에는 행 잠금과 잔액 `CHECK` 제약을 적용했습니다.
+첫 로그인 보상, 포인트 차감, 한정 수량 쿠폰 발급을 구현한 Java/Spring 프로젝트입니다. 요청이 한꺼번에 들어와도 보상은 회원당 한 번만 지급하고, 포인트는 잔액 안에서만 차감하며, 쿠폰은 준비한 수량까지만 발급하도록 만들었습니다.
 
-- **PostgreSQL** — 같은 회원에게 보상 요청이 동시에 들어와도 지급 기록은 한 건만 남습니다. 한 번만 차감할 수 있는 잔액에서 차감 요청을 두 건 동시에 보내, 한 건만 성공하는지 확인합니다. [보상 중복 지급 방지 코드](backend/src/main/java/com/example/consistency/reward/SqlRewardIssueRepository.java) · [보상 중복 지급 방지 테스트](backend/src/test/java/com/example/consistency/integration/FirstLoginRewardDbConcurrencyIT.java) · [동시 포인트 차감 테스트](backend/src/test/java/com/example/consistency/integration/PointSpendDbConcurrencyIT.java)
-- **Redis** — Redis 컨테이너 하나에 별도의 Redisson 클라이언트 두 개를 연결합니다. 잠금을 자동으로 갱신하는 watchdog의 설정 시간을 넘겨 작업을 계속해도 다른 클라이언트가 같은 잠금을 얻지 못하고, 작업이 끝나 잠금을 풀면 다시 얻을 수 있는지 테스트합니다. [보상 잠금 테스트](backend/src/test/java/com/example/consistency/integration/RedisRewardLockIntegrationIT.java) · [캠페인 잠금 테스트](backend/src/test/java/com/example/consistency/integration/RedisCouponCampaignLockIntegrationIT.java)
-- **RabbitMQ** — 메시지 처리자 한 개를 띄우고 쿠폰 3장에 발급 요청 8건을 보냅니다. 3건만 발급되고 5건은 거절되며, 초과 발급이 없는지 확인합니다. [쿠폰 발급 수량 통합 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java)
+[로컬에서 실행하기](#로컬에서-실행하기) · [백엔드 테스트 명령](#백엔드-테스트)
 
-여러 API 인스턴스가 같은 RabbitMQ에 연결될 때는 인스턴스별 명령 큐를 사용합니다. 요청을 받은 인스턴스가 자신의 큐에서 발급과 재시도를 처리하므로, 처리 결과를 같은 인스턴스에서 집계할 수 있습니다.
+- **PostgreSQL** — 유니크 제약으로 같은 회원의 보상 기록을 한 건만 남깁니다. 포인트 차감에는 행 잠금과 잔액 `CHECK` 제약을 씁니다. 잔액이 요청 한 건을 처리할 만큼만 남았을 때 두 건을 동시에 보내 한 건만 성공하는지 확인합니다. [보상 중복 지급 방지 코드](backend/src/main/java/com/example/consistency/reward/SqlRewardIssueRepository.java) · [보상 중복 지급 방지 테스트](backend/src/test/java/com/example/consistency/integration/FirstLoginRewardDbConcurrencyIT.java) · [포인트 차감 코드](backend/src/main/java/com/example/consistency/point/SqlPointSpendRepository.java) · [동시 포인트 차감 테스트](backend/src/test/java/com/example/consistency/integration/PointSpendDbConcurrencyIT.java)
+- **Redis** — 같은 Redis에 연결한 두 클라이언트로 잠금의 자동 연장을 확인합니다. 작업이 watchdog 설정 시간을 넘어도 다른 클라이언트는 같은 잠금을 얻지 못하고, 작업이 끝나 잠금을 풀면 다시 얻을 수 있습니다. [잠금 획득과 해제 코드](backend/src/main/java/com/example/consistency/web/RedissonWatchdogLockExecutor.java) · [보상 잠금 테스트](backend/src/test/java/com/example/consistency/integration/RedisRewardLockIntegrationIT.java) · [캠페인 잠금 테스트](backend/src/test/java/com/example/consistency/integration/RedisCouponCampaignLockIntegrationIT.java)
+- **RabbitMQ** — 쿠폰 3장에 발급 요청 8건을 보내면 3건만 발급되고 5건은 거절되는지 확인합니다. API 두 개가 같은 RabbitMQ에 연결된 경우에도 각 API가 자기 큐에서 요청과 재시도를 처리하는지 테스트합니다. [쿠폰 명령 발행 코드](backend/src/main/java/com/example/consistency/web/CouponCampaignRabbitMqPublisher.java) · [쿠폰 발급 수량 통합 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java) · [다중 인스턴스 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java#L96)
 
 ## 풀려던 문제
 
