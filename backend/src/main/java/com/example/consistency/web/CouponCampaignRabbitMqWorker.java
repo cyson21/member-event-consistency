@@ -26,7 +26,7 @@ public final class CouponCampaignRabbitMqWorker {
         this.tracker = tracker;
     }
 
-    @RabbitListener(queues = CouponCampaignRabbitMqConfiguration.COMMAND_QUEUE, concurrency = "1")
+    @RabbitListener(queues = "#{@couponCampaignIssueCommandQueue.name}", concurrency = "1")
     public void handle(CouponCampaignRabbitMqCommand command) {
         if (!tracker.isActive(command.operationId())) {
             return;

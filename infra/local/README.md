@@ -19,7 +19,7 @@ This draft models one backend image scaled to three API instances (`api-1`, `api
 - `redis`: Redis 7
 - `rabbitmq`: RabbitMQ Management with UI on 15672
 - `api-1`, `api-2`, `api-3`: API instances of one backend image
-- `campaign-worker`: worker role for async campaign command processing
+- `campaign-worker`: worker role in the local topology. In the current coupon scenario, the API instance that accepts a run consumes that run's commands and collects its results.
 - `nginx`: simple local load-proxy for API fan-out
 
 > Keep in mind: local docker results are **not** production performance proof.  
@@ -81,11 +81,8 @@ These rows are for local route smoke checks after dependency bootstrap. They are
 
 ## Concurrency notes
 
-- RabbitMQ concurrency for campaign worker is explicitly set to `1` in the draft:
-  - `CAMPAIGN_WORKER_CONCURRENCY=1`
-  - `CAMPAIGN_WORKER_LANE_STRATEGY=campaign-id`
-- This keeps async campaign processing intentionally conservative in MVP.
-- If/when you expand later, switch from single concurrency to explicit lane strategy rather than claiming RabbitMQ alone serializes business keys.
+- Each instance declares its own temporary command queue and consumes it with one listener. The API publishes and retries on that queue because its run tracker is held in memory.
+- PostgreSQL enforces coupon capacity and uniqueness when multiple API instances receive requests for the same campaign. The queue layout gives no cross-instance ordering guarantee.
 
 ## Health checks
 

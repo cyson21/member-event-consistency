@@ -8,7 +8,7 @@
 - **Redis** — Redis 컨테이너 하나에 별도의 Redisson 클라이언트 두 개를 연결합니다. 잠금을 자동으로 갱신하는 watchdog의 설정 시간을 넘겨 작업을 계속해도 다른 클라이언트가 같은 잠금을 얻지 못하고, 작업이 끝나 잠금을 풀면 다시 얻을 수 있는지 테스트합니다. [보상 잠금 테스트](backend/src/test/java/com/example/consistency/integration/RedisRewardLockIntegrationIT.java) · [캠페인 잠금 테스트](backend/src/test/java/com/example/consistency/integration/RedisCouponCampaignLockIntegrationIT.java)
 - **RabbitMQ** — 메시지 처리자 한 개를 띄우고 쿠폰 3장에 발급 요청 8건을 보냅니다. 3건만 발급되고 5건은 거절되며, 초과 발급이 없는지 확인합니다. [쿠폰 발급 수량 통합 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java)
 
-RabbitMQ 테스트는 로컬 메시지 처리자 한 개로 쿠폰을 발급하는 경우에 한정됩니다.
+여러 API 인스턴스가 같은 RabbitMQ에 연결될 때는 인스턴스별 명령 큐를 사용합니다. 요청을 받은 인스턴스가 자신의 큐에서 발급과 재시도를 처리하므로, 처리 결과를 같은 인스턴스에서 집계할 수 있습니다.
 
 ## 풀려던 문제
 
@@ -22,14 +22,14 @@ RabbitMQ 테스트는 로컬 메시지 처리자 한 개로 쿠폰을 발급하�
 Concurrent requests -> Scenario service
                    -> PostgreSQL unique/check/FOR UPDATE/idempotency
                    -> optional Redisson lock by memberId or campaignId
-Campaign command   -> RabbitMQ -> 단일 로컬 처리자 -> PostgreSQL
+Campaign command   -> RabbitMQ 인스턴스별 큐 -> 요청을 받은 인스턴스의 처리자 -> PostgreSQL
 Reward commit      -> after-commit listener or Outbox follow-up
 ```
 
 - 보상은 회원 ID(`memberId`), 쿠폰은 캠페인 ID(`campaignId`)를 기준으로 잠급니다.
 - 첫 로그인 보상은 유니크 제약으로 중복 지급을 막습니다. 포인트는 행 잠금과 CHECK 제약으로 잔액을 보호하고, 같은 요청이 다시 오면 멱등 키 기록으로 중복 처리를 막습니다.
 - Redis 잠금과 RabbitMQ는 요청을 처리하는 방식의 선택지입니다. 최종 데이터 정합성은 PostgreSQL이 보장하도록 했습니다.
-- RabbitMQ는 Spring 애플리케이션 한 개에서 메시지 리스너의 동시 실행 수를 1(listener concurrency=1)로 설정한 경우만 확인했습니다. 여러 인스턴스에 걸친 순서 보장은 아닙니다.
+- RabbitMQ 명령 큐에는 인스턴스마다 메시지 처리자 한 개를 둡니다. 같은 캠페인 요청이 여러 인스턴스로 들어와도 최종 발급 수량과 중복 여부는 PostgreSQL에서 검사합니다.
 
 ## 실패 상황별 결과
 
@@ -106,7 +106,7 @@ docker compose -p mec-repro -f infra/local/docker-compose.yml down
 ## 해 보지 않은 것
 
 - Redis 잠금 통합 테스트는 한 JVM 안에서 서로 다른 클라이언트를 사용합니다. 여러 애플리케이션 프로세스의 경쟁이나 Redis 장애 전환은 검증 범위 밖입니다.
-- RabbitMQ 메시지 처리자를 한 개로 둔 것은 로컬 쿠폰 발급 테스트의 설정입니다. 키별 순서 보장이나 자동 분할 처리는 아닙니다.
+- RabbitMQ 명령 큐와 요청 추적 상태는 실행 중인 인스턴스에 속합니다. 인스턴스 재시작 뒤 대기 중인 요청을 복구하거나 인스턴스 간 처리 순서를 보장하는 기능은 구현 범위 밖입니다.
 - Testcontainers 테스트는 데이터 처리 결과를 확인하기 위한 것입니다. 처리량, 지연 시간, 고가용성은 검증하지 않았습니다.
 - 쿠폰 사용과 만료가 겹치는 경우는 서비스, SQL 테스트로만 확인했고, 모든 처리 경로를 실제 외부 서비스와 연결해 테스트하지는 않았습니다.
 - 외부 보상 시스템 연동과 분산 트랜잭션은 구현하지 않았습니다.
