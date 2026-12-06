@@ -8,8 +8,8 @@
 
 ## 결정
 
-- **PostgreSQL을 최종 기준으로 삼는다.** 첫 로그인 보상은 회원과 보상 종류의 고유 제약으로, 쿠폰은 DB에서 발급 수량과 중복 여부를 검사해 막는다. 포인트는 계좌 행을 잠그고 잔액이 충분할 때만 차감하며, 재요청은 멱등 키로 구분한다.
-- **Redis와 RabbitMQ는 처리 방식을 바꿀 때만 쓴다.** Redis는 보상에서는 회원별, 쿠폰에서는 캠페인별로 잠가 DB에 동시에 몰리는 요청을 줄인다. RabbitMQ는 한정 쿠폰 요청을 인스턴스별 큐에 담아 처리한다. 어느 경로로 요청이 들어와도 최종 규칙은 DB에서 지킨다.
+- **PostgreSQL을 최종 기준으로 삼는다.** 첫 로그인 보상은 회원과 보상 종류의 고유 제약으로, 쿠폰은 DB에서 발급 수량과 중복 여부를 검사해 막는다. 포인트 차감은 계좌 행을 잠그는 방식과 잔액이 충분할 때만 갱신하는 방식을 비교한다. 같은 요청을 다시 처리하지 않도록 요청 식별 키를 쓰는 방식도 따로 구현했다.
+- **Redis 잠금과 RabbitMQ 큐는 필요한 경로에만 둔다.** Redis는 보상에서는 회원별, 쿠폰에서는 캠페인별로 잠가 DB에 동시에 몰리는 요청을 줄인다. RabbitMQ는 한정 쿠폰 요청을 인스턴스별 큐에 담아 처리한다. 어느 경로로 요청이 들어와도 최종 규칙은 DB에서 지킨다.
 
 ## 대안과 비용
 
@@ -22,6 +22,6 @@
 ## 확인한 범위
 
 - PostgreSQL 통합 테스트: [첫 로그인 보상 중복 방지](../../backend/src/test/java/com/example/consistency/integration/FirstLoginRewardDbConcurrencyIT.java), [동시 포인트 차감](../../backend/src/test/java/com/example/consistency/integration/PointSpendDbConcurrencyIT.java).
-- RabbitMQ 통합 테스트: [쿠폰 3장에 동시 요청 8건을 보내 3건 발급·5건 거절, 인스턴스별 큐 분리](../../backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java). 로컬 테스트이며 운영 처리량을 비교한 결과는 아니다.
+- RabbitMQ 통합 테스트: [한 번의 API 호출에서 쿠폰 발급 명령 8건을 큐로 보내 3건 발급·5건 거절 확인. 두 인스턴스의 큐 분리는 별도 확인](../../backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java). 로컬 테스트이며 운영 처리량을 비교한 결과는 아니다.
 
 [기존 설계 설명](../portfolio/one-pager.md#control-devices-compared) · [README로 돌아가기](../../README.md#설계-선택과-이유)
