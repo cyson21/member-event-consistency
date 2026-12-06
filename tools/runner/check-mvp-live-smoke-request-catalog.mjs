@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '../..');
-const catalogPath = join(repoRoot, 'docs/internal/live-smoke/mvp-route-requests.http');
+const catalogFile = 'tools/runner/fixtures/mvp-route-requests.http';
+const catalogPath = join(repoRoot, catalogFile);
 const controllerPath = join(repoRoot, 'backend/src/main/java/com/example/consistency/web/ScenarioRunController.java');
 const seedPath = join(repoRoot, 'backend/src/main/resources/db/migration/V2__local_mvp_seed_data.sql');
 
@@ -51,19 +52,19 @@ for (const fragment of [
   'http://localhost:8080',
   'Content-Type: application/json',
 ]) {
-  requireFragment('docs/internal/live-smoke/mvp-route-requests.http', catalog, fragment);
+  requireFragment(catalogFile, catalog, fragment);
 }
 
 for (const expectation of routeExpectations) {
   requireFragment('ScenarioRunController.java', controller, expectation.route);
-  requireFragment('docs/internal/live-smoke/mvp-route-requests.http', catalog, expectation.route);
-  requireFragment('docs/internal/live-smoke/mvp-route-requests.http', catalog, expectation.countFragment);
+  requireFragment(catalogFile, catalog, expectation.route);
+  requireFragment(catalogFile, catalog, expectation.countFragment);
   for (const id of expectation.ids) {
     requireFragment('V2__local_mvp_seed_data.sql', seed, String(id));
-    requireFragment('docs/internal/live-smoke/mvp-route-requests.http', catalog, String(id));
+    requireFragment(catalogFile, catalog, String(id));
   }
   for (const strategy of expectation.strategies) {
-    requireFragment('docs/internal/live-smoke/mvp-route-requests.http', catalog, `"strategy": "${strategy}"`);
+    requireFragment(catalogFile, catalog, `"strategy": "${strategy}"`);
   }
 }
 
@@ -75,7 +76,7 @@ for (const fragment of [
   '"spendAmount": 700',
   '"idempotencyKey": "spend-95007-001"',
 ]) {
-  requireFragment('docs/internal/live-smoke/mvp-route-requests.http', catalog, fragment);
+  requireFragment(catalogFile, catalog, fragment);
 }
 
 for (const outOfScope of [
@@ -88,7 +89,7 @@ for (const outOfScope of [
   'email_provider',
   'push_provider',
 ]) {
-  rejectFragment('docs/internal/live-smoke/mvp-route-requests.http', catalog, outOfScope);
+  rejectFragment(catalogFile, catalog, outOfScope);
 }
 
 console.log(JSON.stringify({

@@ -49,27 +49,59 @@ Reward commit      -> after-commit listener or Outbox follow-up
 | RabbitMQ 통합 테스트 | PostgreSQL, Redis, RabbitMQ를 띄우고 쿠폰 발급 수량과 성공·거절 건수를 확인 |
 | 규칙 위반 검사 | 보상, 쿠폰, 포인트 규칙 위반을 찾아내는지 검사하는 `InvariantCheckerTest` 7건 |
 
-## 실행
+## 로컬에서 실행하기
 
-CI와 같은 Java 버전으로 테스트하려면 Java 17과 Maven이 필요합니다. 최신 JDK에서는 Mockito, Byte Buddy 호환성이 달라질 수 있어서 로컬에서도 `JAVA_HOME`을 17로 맞춥니다.
+아래 명령은 저장소 루트에서 실행합니다. 대시보드와 Node 스크립트에는 Node.js 22.12 이상(또는 24 LTS)이, 백엔드에는 JDK 17과 Maven이 필요합니다. `JAVA_HOME`을 JDK 17 경로로 설정하고, JDK의 `bin`을 `PATH`에 추가합니다. `java -version`, `javac -version`, `mvn -version`에서 모두 Java 17을 사용하는지 확인합니다.
+
+### 대시보드
+
+```bash
+npm ci --prefix web
+npm --prefix web run dev -- --host 127.0.0.1
+```
+
+터미널에 표시된 로컬 주소를 엽니다. 대시보드는 예제 데이터로 동작하므로 백엔드나 Docker가 필요하지 않습니다. 타입 검사와 빌드는 각각 `npm --prefix web test`, `npm --prefix web run build`로 실행합니다.
+
+### 백엔드 테스트
 
 ```bash
 mvn -f backend/pom.xml test
 ```
 
-PostgreSQL, Redis, RabbitMQ 등 외부 서비스를 실제로 띄우는 통합 테스트는 따로 실행합니다.
+기본 테스트에는 PostgreSQL 마이그레이션 테스트도 포함돼 있습니다. Docker가 없으면 이 테스트는 건너뜁니다. PostgreSQL, Redis, RabbitMQ 컨테이너를 사용하는 `*IT`는 Docker 엔진이 실행 중인 상태에서 실행합니다.
 
 ```bash
 mvn -f backend/pom.xml -Dtest='*IT' test
 ```
 
-`*IT`는 Docker가 없으면 건너뛰기 때문에, Maven 요약에서 테스트가 실행됐고 `Skipped: 0`인지 확인합니다. 외부 서비스를 띄우지 않고 시나리오를 비교하려면 다음을 실행합니다.
+Docker를 사용할 수 없으면 일부 `*IT`는 건너뛰고 Redis 통합 테스트는 시작 단계에서 실패합니다. 통합 테스트가 모두 실행됐는지 Maven 요약에서 `Skipped: 0`과 실패·오류 0건을 확인합니다. 외부 서비스 없이 Java 시나리오와 SQL 호출 기록을 확인하려면 다음을 실행합니다.
 
 ```bash
 node tools/runner/check-dependency-free-regression.mjs
 ```
 
-Compose 구성과 이미지 준비는 [로컬 환경 구성 방법](infra/local/README.md)에 있습니다.
+### 백엔드 API와 스모크 테스트
+
+외부에서 접근할 수 없고 기존 `mec-*` 컨테이너나 동일한 호스트 포트를 쓰는 서비스가 없는 테스트용 Docker 환경에서 실행합니다. 백엔드 이미지를 먼저 만들고 새 Compose 프로젝트 이름을 사용합니다. 아래 예시는 `mec-repro`입니다.
+
+```bash
+mvn -f backend/pom.xml -DskipTests spring-boot:build-image "-Dspring-boot.build-image.imageName=member-event-consistency-backend:local"
+docker compose -p mec-repro -f infra/local/docker-compose.yml up -d
+```
+
+[로컬 헬스 엔드포인트](http://127.0.0.1:8080/actuator/health)에서 `UP`을 확인합니다. 다음 명령은 공개 요청 예제 11개를 읽습니다. `--dry-run`은 HTTP 요청을 보내지 않습니다.
+
+```bash
+node tools/runner/run-mvp-live-smoke.mjs --base-url http://127.0.0.1:8080 --dry-run
+```
+
+실제 API에 요청하려면 새 테스트 DB에서만 `--dry-run`을 빼고 실행합니다. 스모크 테스트는 보상·쿠폰·포인트 데이터를 변경합니다. 실행을 마치면 시작할 때 지정한 프로젝트 이름으로 종료합니다.
+
+```bash
+docker compose -p mec-repro -f infra/local/docker-compose.yml down
+```
+
+기본 포트와 서비스 구성은 [로컬 환경 구성 방법](infra/local/README.md)에서 확인할 수 있습니다.
 
 ## 해 보지 않은 것
 
