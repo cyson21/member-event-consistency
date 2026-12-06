@@ -31,8 +31,10 @@ Reward commit      -> after-commit listener or Outbox follow-up
 
 ## 설계 선택과 이유
 
-- 지급·차감 결과는 PostgreSQL에서 확인합니다. Redis 잠금은 필요한 작업에만, RabbitMQ는 쿠폰 요청에만 쓸 수 있습니다.
+- 같은 회원의 모든 요청을 한꺼번에 잠그면 서로 무관한 작업도 기다려야 합니다. Redis 잠금과 쿠폰 요청 큐는 필요한 곳에만 쓰고, 중복 지급·쿠폰 초과 발급·잔액 초과 차감은 PostgreSQL에서 막습니다.
 - 보상 후속 작업은 저장이 성공한 뒤에만 실행합니다.
+
+[설계 결정 기록(ADR): 지급·차감 규칙을 DB에서 지키는 이유](docs/adr/001-postgresql-consistency.md)
 
 ## 실패 상황별 결과
 
