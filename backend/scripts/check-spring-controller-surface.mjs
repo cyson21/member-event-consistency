@@ -24,6 +24,10 @@ const redisCouponCampaignLockGateway = readFileSync(
   new URL('../src/main/java/com/example/consistency/web/RedisCouponCampaignLockGateway.java', import.meta.url),
   'utf8',
 );
+const redissonWatchdogLockExecutor = readFileSync(
+  new URL('../src/main/java/com/example/consistency/web/RedissonWatchdogLockExecutor.java', import.meta.url),
+  'utf8',
+);
 const springRewardFollowUpRecorder = readFileSync(
   new URL('../src/main/java/com/example/consistency/web/SpringRewardFollowUpRecorder.java', import.meta.url),
   'utf8',
@@ -274,9 +278,8 @@ for (const fragment of [
   'RedissonClient',
   'RLock',
   'lock:first-login-reward:',
-  'tryLock(',
-  'unlock();',
-  'isHeldByCurrentThread()',
+  'redissonClient.getLock(key);',
+  'return RedissonWatchdogLockExecutor.execute(',
 ]) {
   if (!redisRewardLockGateway.includes(fragment)) {
     throw new Error(`RedisRewardLockGateway is missing required fragment: ${fragment}`);
@@ -288,13 +291,31 @@ for (const fragment of [
   'RedissonClient',
   'RLock',
   'lock:coupon-campaign:',
-  'tryLock(',
-  'unlock();',
-  'isHeldByCurrentThread()',
+  'redissonClient.getLock(key);',
+  'return RedissonWatchdogLockExecutor.execute(',
 ]) {
   if (!redisCouponCampaignLockGateway.includes(fragment)) {
     throw new Error(`RedisCouponCampaignLockGateway is missing required fragment: ${fragment}`);
   }
+}
+
+for (const fragment of [
+  'acquired = lock.tryLock(waitMs, TimeUnit.MILLISECONDS);',
+  'if (!acquired) {',
+  'return operation.get();',
+  'Thread.currentThread().interrupt();',
+]) {
+  if (!redissonWatchdogLockExecutor.includes(fragment)) {
+    throw new Error(`RedissonWatchdogLockExecutor is missing required fragment: ${fragment}`);
+  }
+}
+
+if (!/finally\s*\{\s*if\s*\(acquired\)\s*\{\s*releaseIfOwned\(lock, operationFailure\);/.test(redissonWatchdogLockExecutor)) {
+  throw new Error('RedissonWatchdogLockExecutor must attempt release after an acquired lock in finally');
+}
+
+if (!/if\s*\(lock\.isHeldByCurrentThread\(\)\)\s*\{\s*lock\.unlock\(\);/.test(redissonWatchdogLockExecutor)) {
+  throw new Error('RedissonWatchdogLockExecutor must unlock only when owned by the current thread');
 }
 
 for (const fragment of [
