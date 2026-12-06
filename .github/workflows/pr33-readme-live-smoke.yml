@@ -1,0 +1,130 @@
+name: PR 33 README API smoke
+
+on:
+  push:
+    branches: [verify/pr33-readme-live-smoke-20261206]
+
+permissions:
+  contents: read
+
+jobs:
+  live-smoke:
+    if: github.ref == 'refs/heads/verify/pr33-readme-live-smoke-20261206'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Confirm isolated runner and source
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          pr_head=6d2f5c4189beb1277aa5a3559bd60ab99f7990b0
+          test "$(git rev-parse HEAD^)" = "$pr_head"
+          test "$(git diff --name-only "$pr_head" HEAD)" = .github/workflows/pr33-readme-live-smoke.yml
+          docker version
+          docker compose version
+          test -z "$(docker ps -aq --filter name=mec-)"
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=mec-repro)"
+          test -z "$(docker volume ls -q --filter label=com.docker.compose.project=mec-repro)"
+          if ss -ltnH '( sport = :8080 or sport = :5432 or sport = :6379 or sport = :5672 or sport = :15672 )' | grep -q .; then
+            echo "One of the documented host ports is already in use."
+            exit 1
+          fi
+          mkdir -p smoke-evidence
+          printf '%s\n' "$pr_head" > smoke-evidence/pr-head.txt
+      - name: Build the backend image from the README
+        run: mvn -f backend/pom.xml -DskipTests spring-boot:build-image "-Dspring-boot.build-image.imageName=member-event-consistency-backend:local"
+      - name: Start the Compose stack from the README
+        id: start
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/wait-for-mec" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          for attempt in {1..60}; do
+            if curl --max-time 3 -fsS http://127.0.0.1:8080/actuator/health 2>/dev/null | jq -e '.status == "UP"' >/dev/null; then
+              curl --max-time 5 -fsS http://127.0.0.1:8080/actuator/health | tee "$1"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose -p mec-repro -f infra/local/docker-compose.yml ps --all
+          exit 1
+          EOF
+          chmod +x "$RUNNER_TEMP/wait-for-mec"
+          docker compose -p mec-repro -f infra/local/docker-compose.yml up -d
+          "$RUNNER_TEMP/wait-for-mec" smoke-evidence/health.json
+      - name: Execute the README dry run and live smoke
+        id: live
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          node tools/runner/run-mvp-live-smoke.mjs --base-url http://127.0.0.1:8080 --dry-run > smoke-evidence/dry-run.json
+          jq -e '.routeCount == 11 and (.results | length) == 0' smoke-evidence/dry-run.json
+          set +e
+          timeout 120s node tools/runner/run-mvp-live-smoke.mjs --base-url http://127.0.0.1:8080 > smoke-evidence/readme-live.json 2> smoke-evidence/readme-live.stderr
+          result=$?
+          set -e
+          printf '%s\n' "$result" > smoke-evidence/readme-exit-code.txt
+          if [ "$result" -ne 0 ]; then
+            cat smoke-evidence/readme-live.stderr
+            exit "$result"
+          fi
+          jq -e '.routeCount == 11 and (.results | length) == 11' smoke-evidence/readme-live.json
+          jq -c '.results[] | {scenario,strategy,statusCode,invariantPassed,acceptedCount,completedCount}' smoke-evidence/readme-live.json
+      - name: Collect every route on a second fresh database if the README runner stops early
+        if: steps.live.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          docker compose -p mec-repro -f infra/local/docker-compose.yml down -v
+          docker compose -p mec-repro -f infra/local/docker-compose.yml up -d
+          "$RUNNER_TEMP/wait-for-mec" smoke-evidence/diagnostic-health.json
+          node --input-type=module <<'EOF'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const path = 'tools/runner/run-mvp-live-smoke.mjs';
+          const source = readFileSync(path, 'utf8');
+          const statement = 'results.push(await executeRequest(request));';
+          if (source.split(statement).length !== 2) throw new Error('The runner structure changed');
+          const observe = [
+            '    let actual;',
+            '    const client = globalThis.fetch;',
+            '    globalThis.fetch = async (url, options) => {',
+            '      const response = await client(url, { ...options, signal: AbortSignal.timeout(20000) });',
+            '      actual = { httpStatus: response.status, body: await response.clone().json().catch(() => null) };',
+            '      return response;',
+            '    };',
+            '    try {',
+            '      results.push({ ...(await executeRequest(request)), passed: true, actual });',
+            '    } catch (error) {',
+            '      results.push({ scenario: request.scenario, strategy: request.body.strategy,',
+            '        expectedStatus: request.expectedStatus, passed: false, error: error.message, actual });',
+            '    } finally { globalThis.fetch = client; }',
+          ].join('\n');
+          writeFileSync('tools/runner/.diagnostic-live-smoke.mjs', source.replace(statement, observe));
+          EOF
+          timeout 240s node tools/runner/.diagnostic-live-smoke.mjs --base-url http://127.0.0.1:8080 > smoke-evidence/diagnostic-routes.json
+          jq -e '.routeCount == 11 and (.results | length) == 11' smoke-evidence/diagnostic-routes.json
+          jq -c '.results[] | {scenario,strategy,passed,expectedStatus,httpStatus:.actual.httpStatus,invariantPassed:.actual.body.invariantPassed,acceptedCount:.actual.body.acceptedCount,completedCount:.actual.body.completedCount,error}' smoke-evidence/diagnostic-routes.json
+          exit 1
+      - name: Collect diagnostics and stop the isolated stack
+        if: always() && steps.start.outcome != 'skipped'
+        run: |
+          docker compose -p mec-repro -f infra/local/docker-compose.yml ps --all > smoke-evidence/compose-ps.txt
+          docker compose -p mec-repro -f infra/local/docker-compose.yml logs --no-color --tail 70 > smoke-evidence/compose-tail.txt
+          docker compose -p mec-repro -f infra/local/docker-compose.yml down
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pr33-readme-smoke-evidence
+          path: smoke-evidence/
+          retention-days: 14
