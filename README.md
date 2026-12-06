@@ -2,13 +2,11 @@
 
 [![CI](https://github.com/cyson21/member-event-consistency/actions/workflows/review-remediation.yml/badge.svg)](https://github.com/cyson21/member-event-consistency/actions/workflows/review-remediation.yml)
 
-첫 로그인 보상, 포인트 차감, 한정 수량 쿠폰 발급을 구현한 Java/Spring 프로젝트입니다. 요청이 한꺼번에 들어와도 보상은 회원당 한 번만 지급하고, 포인트는 잔액 안에서만 차감하며, 쿠폰은 준비한 수량까지만 발급하도록 만들었습니다.
-
-[로컬에서 실행하기](#로컬에서-실행하기) · [백엔드 테스트 명령](#백엔드-테스트)
+로그인 보상, 한정 쿠폰, 포인트 차감에 요청이 몰려도 중복 지급이나 초과 차감을 막는 Java/Spring 프로젝트입니다.
 
 ## 풀려던 문제
 
-잠금 하나로 모든 요청을 처리하면 서로 상관없는 회원이나 캠페인도 기다려야 합니다. 반대로 애플리케이션 코드에서 `if`로 기존 지급 여부만 확인하면 동시에 들어온 요청이 모두 그 조건을 통과할 수 있습니다. 그래서 회원이나 캠페인별로 잠금을 나누고, 최종 데이터는 PostgreSQL의 제약과 행 잠금으로 보호했습니다.
+여러 요청이 동시에 처리되면 같은 보상이 두 번 지급되거나 잔액보다 많이 차감될 수 있습니다.
 
 ## 구조
 
@@ -17,8 +15,6 @@
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-architecture-light.svg">
   <img alt="요청이 동시에 와도 첫 로그인 보상은 회원당 한 번만 지급하고, 쿠폰은 정해 둔 수량만 발급하며, 포인트는 잔액 안에서만 차감합니다." src="docs/assets/readme-architecture-dark.svg">
 </picture>
-
-요청이 겹칠 때 지켜야 할 규칙은 세 가지입니다. 실제로 지급하거나 차감할 수 있는지는 PostgreSQL에서 확인합니다. Redis 잠금과 RabbitMQ는 필요한 경로에만 쓰며, 보상에 따른 후속 작업은 보상 저장이 끝난 뒤 시작합니다. 기술별 처리 흐름은 아래에서 펼쳐 볼 수 있습니다.
 
 <details>
 <summary>기술별 처리 흐름</summary>
@@ -33,27 +29,23 @@ Reward commit      -> after-commit listener or Outbox follow-up
 
 </details>
 
-- 보상은 회원 ID(`memberId`), 쿠폰은 캠페인 ID(`campaignId`)를 기준으로 잠급니다.
-- 첫 로그인 보상은 유니크 제약으로 중복 지급을 막습니다. 포인트는 행 잠금과 CHECK 제약으로 잔액을 보호하고, 같은 요청이 다시 오면 멱등 키 기록으로 중복 처리를 막습니다.
-- Redis 잠금과 RabbitMQ는 요청을 처리하는 방식의 선택지입니다. 최종 데이터 정합성은 PostgreSQL이 보장하도록 했습니다.
-- RabbitMQ 명령 큐에는 인스턴스마다 메시지 처리자 한 개를 둡니다. 같은 캠페인 요청이 여러 인스턴스로 들어와도 최종 발급 수량과 중복 여부는 PostgreSQL에서 검사합니다. 큐와 요청 추적 상태는 인스턴스별로 관리하며, 재시작 후 대기 요청을 복구하지 않습니다.
-
 ## 설계 선택과 이유
 
-- **마지막 판단은 PostgreSQL이 합니다.** Redis는 같은 회원이나 캠페인의 작업이 겹치지 않도록 잠그고, RabbitMQ는 쿠폰 발급 요청을 인스턴스별 큐에 넣어 처리합니다. 두 방식 모두 여러 서버에 들어온 요청의 전체 처리 순서를 보장하지는 않습니다. 중복 지급·쿠폰 수량과 포인트 잔액은 DB에서 확인합니다.
-- **보상 저장이 끝난 뒤에 후속 작업을 시작합니다.** 저장이 실패하면 후속 작업도 실행하지 않도록, 커밋 뒤에 리스너를 실행하거나 Outbox에 남긴 이벤트를 처리합니다.
+- 지급·차감 결과는 PostgreSQL에서 확인합니다. Redis 잠금은 필요한 작업에만, RabbitMQ는 쿠폰 요청에만 쓸 수 있습니다.
+- 보상 후속 작업은 저장이 성공한 뒤에만 실행합니다.
 
 ## 실패 상황별 결과
 
-| 상황 | 결과 |
-|---|---|
-| 첫 로그인 요청이 동시에 도착 | 보상과 후속 처리가 회원당 한 번만 기록됩니다 |
-| 한정 수량 쿠폰에 발급 요청이 몰림 | 회원당 한 장씩, 정해진 전체 수량까지만 발급합니다 |
-| 포인트 차감 요청이 겹치거나 다시 들어옴 | 잔액이 0 미만이 되지 않고, 같은 멱등 키로 두 번 차감되지 않습니다 |
-| 쿠폰 사용과 만료 배치가 겹침 | 둘 중 하나만 성공합니다 |
-| 잠금을 잡고 작업하던 중 오류가 나 트랜잭션이 롤백됨 | 잠금이 풀리고, 커밋 후 실행될 작업은 실행되지 않습니다 |
+- 쿠폰 사용과 만료가 겹치면 둘 중 하나만 성공합니다.
+- 저장에 실패하면 잠금을 풀고 후속 작업을 실행하지 않습니다.
 
 ## 검증과 한계
+
+- 쿠폰 3장에 요청 8건 → 3건 발급, 5건 거절.
+- 잔액이 한 건만 감당할 때 동시 차감 2건 → 1건 성공.
+
+<details>
+<summary>나머지 테스트 결과와 코드 보기</summary>
 
 | 검증 | 로컬에서 확인한 결과 | 근거 |
 |---|---|---|
@@ -62,13 +54,20 @@ Reward commit      -> after-commit listener or Outbox follow-up
 | RabbitMQ | 쿠폰 3장에 요청 8건: 3건 발급, 5건 거절. 인스턴스별로 각자 큐에서 처리. | [발행 코드](backend/src/main/java/com/example/consistency/web/CouponCampaignRabbitMqPublisher.java) · [발급 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java) · [큐 테스트](backend/src/test/java/com/example/consistency/integration/MvpLiveInfrastructureIT.java#L96) |
 | 규칙 검사 | 보상·쿠폰·포인트 규칙 위반을 잡는 테스트 7건. | [규칙 검사 테스트](backend/src/test/java/com/example/consistency/scenario/InvariantCheckerTest.java) |
 
-[포트폴리오에서 프로젝트 상세 보기](https://cyson21.github.io/projects/member-event-consistency/)
+RabbitMQ 큐는 인스턴스별로 운영하며, 재시작 뒤 대기 요청을 복구하지 않습니다.
+
+</details>
+
+[포트폴리오에서 프로젝트 상세 보기](https://cyson21.github.io/projects/member-event-consistency/) · [로컬에서 실행하기](#로컬에서-실행하기) · [백엔드 테스트 명령](#백엔드-테스트)
 
 ## 로컬에서 실행하기
 
-아래 명령은 저장소 루트에서 실행합니다. 대시보드와 Node 스크립트에는 Node.js 22.12 이상(또는 24 LTS)이, 백엔드에는 JDK 17과 Maven이 필요합니다. `JAVA_HOME`을 JDK 17 경로로 설정하고, JDK의 `bin`을 `PATH`에 추가합니다. `java -version`, `javac -version`, `mvn -version`에서 모두 Java 17을 사용하는지 확인합니다.
+저장소 루트에서 실행합니다. 백엔드는 JDK 17·Maven, 대시보드는 Node.js 22.12+ 또는 24 LTS가 필요합니다.
 
 ### 대시보드
+
+<details>
+<summary>실행 명령 보기</summary>
 
 ```bash
 npm ci --prefix web
@@ -77,7 +76,12 @@ npm --prefix web run dev -- --host 127.0.0.1
 
 터미널에 표시된 로컬 주소를 엽니다. 대시보드는 예제 데이터로 동작하므로 백엔드나 Docker가 필요하지 않습니다. 타입 검사와 빌드는 각각 `npm --prefix web test`, `npm --prefix web run build`로 실행합니다.
 
+</details>
+
 ### 백엔드 테스트
+
+<details>
+<summary>테스트 명령 보기</summary>
 
 ```bash
 mvn -f backend/pom.xml test
@@ -95,7 +99,12 @@ Docker를 사용할 수 없으면 일부 `*IT`는 건너뛰고 Redis 통합 테�
 node tools/runner/check-dependency-free-regression.mjs
 ```
 
+</details>
+
 ### 백엔드 API와 스모크 테스트
+
+<details>
+<summary>API 실행과 확인 명령 보기</summary>
 
 외부에서 접근할 수 없고 기존 `mec-*` 컨테이너나 동일한 호스트 포트를 쓰는 서비스가 없는 테스트용 Docker 환경에서 실행합니다. 백엔드 이미지를 먼저 만들고 새 Compose 프로젝트 이름을 사용합니다. 아래 예시는 `mec-repro`입니다.
 
@@ -117,3 +126,5 @@ docker compose -p mec-repro -f infra/local/docker-compose.yml down
 ```
 
 기본 포트와 서비스 구성은 [로컬 환경 구성 방법](infra/local/README.md)에서 확인할 수 있습니다.
+
+</details>
