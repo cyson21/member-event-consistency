@@ -1,6 +1,7 @@
 package com.example.consistency.web;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.redisson.api.RLock;
 
 import java.util.concurrent.TimeUnit;
@@ -9,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -17,22 +19,29 @@ import static org.mockito.Mockito.when;
 class RedissonWatchdogLockExecutorTest {
 
     @Test
-    void usesWatchdogManagedTryLockOverloadAndUnlocksOwnedLock() throws InterruptedException {
+    void acquiresWatchdogManagedLockBeforeOperationAndReleasesOwnedLockAfterward() throws InterruptedException {
         RLock lock = mock(RLock.class);
+        Runnable operation = mock(Runnable.class);
         when(lock.tryLock(75L, TimeUnit.MILLISECONDS)).thenReturn(true);
         when(lock.isHeldByCurrentThread()).thenReturn(true);
 
         String result = RedissonWatchdogLockExecutor.execute(
                 lock,
                 75L,
-                () -> "done",
+                () -> {
+                    operation.run();
+                    return "done";
+                },
                 "not acquired",
                 "interrupted"
         );
 
         assertEquals("done", result);
-        verify(lock).tryLock(75L, TimeUnit.MILLISECONDS);
-        verify(lock).unlock();
+        InOrder ordered = inOrder(lock, operation);
+        ordered.verify(lock).tryLock(75L, TimeUnit.MILLISECONDS);
+        ordered.verify(operation).run();
+        ordered.verify(lock).isHeldByCurrentThread();
+        ordered.verify(lock).unlock();
     }
 
     @Test
