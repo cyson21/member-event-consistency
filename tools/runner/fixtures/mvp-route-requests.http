@@ -1,0 +1,68 @@
+# local-only MVP live smoke requests
+# Run only against a fresh local DB initialized with the public Flyway seed.
+
+### First login reward - NAIVE
+POST http://localhost:8080/api/scenarios/first-login-reward/runs
+Content-Type: application/json
+
+{"memberId": 93001, "strategy": "NAIVE", "requestCount": 5}
+
+### First login reward - DB_GUARD
+POST http://localhost:8080/api/scenarios/first-login-reward/runs
+Content-Type: application/json
+
+{"memberId": 93002, "strategy": "DB_GUARD", "requestCount": 5}
+
+### First login reward - REDIS_LOCK_DB_GUARD
+POST http://localhost:8080/api/scenarios/first-login-reward/runs
+Content-Type: application/json
+
+{"memberId": 93003, "strategy": "REDIS_LOCK_DB_GUARD", "requestCount": 5}
+
+### Coupon campaign issue - NAIVE
+POST http://localhost:8080/api/scenarios/coupon-campaign-issue/runs
+Content-Type: application/json
+
+{"campaignId": 94001, "strategy": "NAIVE", "capacity": 3, "requestCount": 8, "transientRetryCount": 0, "dlqCount": 0}
+
+### Coupon campaign issue - DB_GUARD
+POST http://localhost:8080/api/scenarios/coupon-campaign-issue/runs
+Content-Type: application/json
+
+{"campaignId": 94002, "strategy": "DB_GUARD", "capacity": 3, "requestCount": 8, "transientRetryCount": 0, "dlqCount": 0}
+
+### Coupon campaign issue - REDIS_LOCK_DB_GUARD
+POST http://localhost:8080/api/scenarios/coupon-campaign-issue/runs
+Content-Type: application/json
+
+{"campaignId": 94003, "strategy": "REDIS_LOCK_DB_GUARD", "capacity": 3, "requestCount": 8, "transientRetryCount": 0, "dlqCount": 0}
+
+### Coupon campaign issue - RABBITMQ_DB_GUARD
+POST http://localhost:8080/api/scenarios/coupon-campaign-issue/runs
+Content-Type: application/json
+
+{"campaignId": 94004, "strategy": "RABBITMQ_DB_GUARD", "capacity": 3, "requestCount": 8, "transientRetryCount": 1, "dlqCount": 0}
+
+### Point spend - NAIVE
+POST http://localhost:8080/api/scenarios/point-spend/runs
+Content-Type: application/json
+
+{"memberId": 95001, "strategy": "NAIVE", "initialBalance": 1000, "spendAmount": 700, "requestCount": 2}
+
+### Point spend - DB_ROW_LOCK
+POST http://localhost:8080/api/scenarios/point-spend/runs
+Content-Type: application/json
+
+{"memberId": 95005, "strategy": "DB_ROW_LOCK", "initialBalance": 1000, "spendAmount": 700, "requestCount": 2}
+
+### Point spend - CONDITIONAL_UPDATE
+POST http://localhost:8080/api/scenarios/point-spend/runs
+Content-Type: application/json
+
+{"memberId": 95006, "strategy": "CONDITIONAL_UPDATE", "initialBalance": 1000, "spendAmount": 700, "requestCount": 2}
+
+### Point spend - IDEMPOTENCY_REPLAY
+POST http://localhost:8080/api/scenarios/point-spend/runs
+Content-Type: application/json
+
+{"memberId": 95007, "strategy": "IDEMPOTENCY_REPLAY", "initialBalance": 1000, "spendAmount": 700, "requestCount": 2, "idempotencyKey": "spend-95007-001"}
